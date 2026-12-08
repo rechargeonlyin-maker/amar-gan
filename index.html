@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>আমার গান</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101014;color:#f2f2f5;font-family:system-ui,sans-serif}
+main{max-width:600px;margin:auto;padding:16px}
+h1{font-size:24px;margin:0 0 12px}
+#top{position:sticky;top:0;background:#101014;padding-bottom:10px}
+#frame{aspect-ratio:16/9;min-height:200px;background:#000;border-radius:12px;overflow:hidden}
+#frame iframe{width:100%;height:100%;border:0}
+.row{display:flex;gap:8px;margin-top:8px}
+input,button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:#24242c;color:inherit}
+input{flex:1;min-width:0}
+button{cursor:pointer}
+.row button{white-space:nowrap}
+.ctl button{flex:1}
+button.on,.main{background:#ff8a3d;color:#111}
+ul{list-style:none;padding:0}
+li{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;cursor:pointer}
+li.on{background:#2c2430}
+li img{width:72px;height:54px;object-fit:cover;border-radius:6px}
+li span{flex:1;min-width:0;overflow-wrap:anywhere}
+#msg{color:#ffb27a;min-height:20px;margin:8px 0 0}
+</style>
+</head>
+<body>
+<main>
+<h1>🎵 আমার গান</h1>
+<div id="top">
+  <div id="frame"><div id="player"></div></div>
+  <div class="row ctl">
+    <button id="prev" aria-label="আগের গান">⏮</button>
+    <button id="next" aria-label="পরের গান">⏭</button>
+    <button id="shuffle">🔀 এলোমেলো</button>
+    <button id="repeat">🔂 একটাই</button>
+  </div>
+</div>
+<form class="row" id="find"><input id="q" placeholder="YouTube-এ গান খোঁজো"><button>খোঁজো</button></form>
+<form class="row" id="add"><input id="link" placeholder="গানের লিঙ্ক পেস্ট করো"><button class="main">+ যোগ</button></form>
+<p id="msg"></p>
+<ul id="list"></ul>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let songs = [], current = -1, player, ready = false, shuffle = false, repeat = false;
+try { songs = JSON.parse(localStorage.getItem('songs')) || []; } catch {}
+
+const save = () => { try { localStorage.setItem('songs', JSON.stringify(songs)); } catch { $('msg').textContent = 'এই ব্রাউজারে গান সেভ হচ্ছে না।'; } };
+
+function videoId(text) {
+  const m = text.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/);
+  return m ? m[1] : null;
+}
+
+function render() {
+  $('list').replaceChildren(...songs.map((s, i) => {
+    const li = document.createElement('li');
+    li.className = i === current ? 'on' : '';
+    const img = document.createElement('img');
+    img.src = `https://i.ytimg.com/vi/${encodeURIComponent(s.id)}/mqdefault.jpg`;
+    img.alt = '';
+    const name = document.createElement('span');
+    name.textContent = s.title || `গান ${i + 1} (চালালে নাম আসবে)`;
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.setAttribute('aria-label', 'মুছে দাও');
+    del.onclick = e => {
+      e.stopPropagation();
+      songs.splice(i, 1);
+      if (i === current) { current = -1; if (ready) player.stopVideo(); }
+      else if (i < current) current--;
+      save(); render();
+    };
+    li.onclick = () => play(i);
+    li.append(img, name, del);
+    return li;
+  }));
+}
+
+function play(i) {
+  if (!ready) { $('msg').textContent = 'প্লেয়ার লোড হচ্ছে, একটু পরে আবার চাপো।'; return; }
+  current = i;
+  $('msg').textContent = '';
+  player.loadVideoById(songs[i].id);
+  render();
+}
+
+function step(dir) {
+  const n = songs.length;
+  if (!n) return;
+  let i = (current + dir + n) % n;
+  if (shuffle && n > 1) do i = Math.floor(Math.random() * n); while (i === current);
+  play(i);
+}
+
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('player', {
+    width: '100%', height: '100%',
+    playerVars: { playsinline: 1, rel: 0 },
+    events: {
+      onReady: () => { ready = true; },
+      onStateChange: e => {
+        const song = songs[current];
+        if (e.data === YT.PlayerState.PLAYING && song) {
+          const title = player.getVideoData().title;
+          if (title && song.title !== title) { song.title = title; save(); render(); }
+        }
+        if (e.data === YT.PlayerState.ENDED) repeat ? play(current) : step(1);
+      },
+      onError: e => {
+        const song = songs[current];
+        if (!song) return;
+        const a = document.createElement('a');
+        a.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(song.id);
+        a.target = '_blank'; a.rel = 'noopener'; a.style.color = '#8ec5ff';
+        a.textContent = 'YouTube-এ খোলো';
+        $('msg').replaceChildren(`এই গানটা এখানে চলছে না (কোড ${e.data})। `, a);
+      }
+    }
+  });
+};
+
+$('add').onsubmit = e => {
+  e.preventDefault();
+  const id = videoId($('link').value);
+  if (!id) { $('msg').textContent = 'সঠিক YouTube লিঙ্ক দাও।'; return; }
+  if (songs.some(s => s.id === id)) { $('msg').textContent = 'গানটা আগেই আছে।'; return; }
+  songs.push({ id, title: '' });
+  $('link').value = ''; $('msg').textContent = '';
+  save(); render();
+};
+$('find').onsubmit = e => {
+  e.preventDefault();
+  window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent($('q').value), '_blank', 'noopener');
+};
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+$('shuffle').onclick = e => { shuffle = !shuffle; e.currentTarget.classList.toggle('on', shuffle); };
+$('repeat').onclick = e => { repeat = !repeat; e.currentTarget.classList.toggle('on', repeat); };
+render();
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
